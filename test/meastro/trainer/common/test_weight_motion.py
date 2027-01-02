@@ -255,7 +255,7 @@ def test_sampling_does_not_consume_global_training_rng():
 
 
 def test_large_tensor_probe_is_memory_bounded():
-    monitor = WeightMotionMonitor(every_n_optimizer_steps=1, max_samples_per_tensor=64)
+    monitor = SnapshotSizingMonitor(every_n_optimizer_steps=1, max_samples_per_tensor=64)
 
     fit_module(LargeWeightModule(), monitor, max_steps=1)
 
@@ -267,6 +267,21 @@ def test_large_tensor_probe_is_memory_bounded():
     assert 0 < tensor_report["checked"] <= 64
     assert tensor_report["checked"] == tensor_report["sampled_candidates"]
     assert monitor.last_report["sampled_candidates"] <= 64
+
+    assert 0 < monitor.captured_before_max_numel <= 64
+
+
+class SnapshotSizingMonitor(WeightMotionMonitor):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.captured_before_max_numel = 0
+
+    def _capture_optimizer_parameters(self, optimizer):
+        super()._capture_optimizer_parameters(optimizer)
+        for captures in self._pending_captures.values():
+            for entry in captures:
+                self.captured_before_max_numel = max(self.captured_before_max_numel, entry["before"].numel())
+                self.captured_before_max_numel = max(self.captured_before_max_numel, entry["indices"].numel())
 
 
 def test_zero_gradient_probe_reports_zero_checked_without_indexing_failure():

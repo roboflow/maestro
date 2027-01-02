@@ -210,6 +210,9 @@ class WeightMotionMonitor(Callback):
             return None
 
         def closure_with_capture(*closure_args: Any, **closure_kwargs: Any) -> Any:
+            # Optimizers that invoke the closure multiple times per step (e.g. LBFGS) overwrite the
+            # pending capture on each invocation; AdamW invokes it exactly once, which is what
+            # maestro's recipes configure.
             result = closure(*closure_args, **closure_kwargs)
             # Lightning's automatic-optimization closure performs training, zero_grad, and backward.
             # Capture at this point: current gradients exist, but the optimizer has not yet updated
