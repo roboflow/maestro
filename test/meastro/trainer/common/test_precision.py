@@ -75,6 +75,14 @@ def test_resolve_lightning_precision_auto_cuda_requires_native_bf16(
     assert including_emulation_values == [False]
 
 
+def test_resolve_lightning_precision_device_string_variants(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation=True: True)
+
+    assert resolve_lightning_precision("auto", device="cuda:0") == "bf16-mixed"
+    assert resolve_lightning_precision("auto", device=torch.device("mps")) == "32-true"
+    assert resolve_lightning_precision("auto", device="cpu") == "32-true"
+
+
 def test_resolve_lightning_precision_invalid_raises() -> None:
     with pytest.raises(ValueError, match="Invalid precision policy"):
         resolve_lightning_precision("16-mixed", device=torch.device("cpu"))

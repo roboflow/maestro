@@ -55,7 +55,9 @@ def load_model(
         min_pixels (int): Minimum number of pixels allowed in the resized image.
         max_pixels (int): Maximum number of pixels allowed in the resized image.
         model_dtype (ModelDtypePolicy): Model storage dtype policy. ``auto`` loads fp32 for full fine-tuning
-            and bf16 for LoRA/QLoRA base models.
+            and bf16 for LoRA/QLoRA base models. Fail-fast validation of unsafe low-precision full
+            fine-tuning is enforced by the training entry point; direct callers writing custom training
+            loops are responsible for choosing a numerically safe dtype.
 
     Returns:
         (Qwen2_5_VLProcessor, Qwen2_5_VLForConditionalGeneration):
