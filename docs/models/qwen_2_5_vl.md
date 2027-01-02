@@ -54,6 +54,39 @@ config = {
 train(config)
 ```
 
+## Precision and full fine-tuning
+
+For full fine-tuning (`optimization_strategy="none"`), the default `model_dtype="auto"` now loads trainable weights in fp32. LoRA and QLoRA behavior is unchanged: `auto` still loads the frozen base model in bf16, while PEFT trainable adapter weights are fp32. Separately, `precision="auto"` selects Lightning `bf16-mixed` only on CUDA devices with native hardware bf16 support; it selects `32-true` on CPU, MPS, and CUDA devices without native bf16. Explicit `precision` and `model_dtype` values are passed through as requested.
+
+The fp32 default avoids silent loss of optimizer updates. PyTorch AdamW updates parameters in place and does not keep an fp32 master copy. If the authoritative weight is bf16, a small update can be rounded back to the original value when written to memory. For example, a bf16 weight initialized at `0.139648` remains bit-identical after ten AdamW steps at `lr=2e-4` in a minimal single-weight linear layer, while the same fp32 weight moves to approximately `0.137646`. With fp32 authoritative weights, `bf16-mixed` autocast still performs bf16 compute where CUDA supports it, but the optimizer updates the fp32 weights.
+
+### Parameter-state memory estimates
+
+The table below uses the 3,754,622,976 parameters listed in the public [Qwen2.5-VL-3B-Instruct safetensors metadata](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct). These are analytical parameter-side estimates only. They exclude activations, temporary autocast casts, CUDA memory fragmentation, vision-input size, gradient-checkpointing choices, and other runtime overhead.
+
+| Full fine-tuning layout | Weight bytes/param | Gradient bytes/param | AdamW first moment | AdamW second moment | Total bytes/param | Approximate total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy bf16 weights, no fp32 master copy | 2 | 2 | 2 | 2 | 8 | 27.97 GiB |
+| fp32 authoritative weights (including fp32 with bf16 autocast) | 4 | 4 | 4 | 4 | 16 | 55.95 GiB |
+
+In the bf16 legacy layout, PyTorch allocates AdamW state with the same low-precision dtype as the bf16 parameters. In the fp32 layout, weights, gradients, and both AdamW moments are fp32. Mixed-precision autocast does not mean the authoritative weights are bf16: it casts eligible compute operations to bf16 while leaving the fp32 parameters authoritative for the update.
+
+If memory is constrained, use LoRA or QLoRA rather than low-precision full fine-tuning. The previous behavior remains available only as an explicit legacy opt-in:
+
+```bash
+maestro qwen_2_5_vl train \
+  --dataset "dataset/location" \
+  --optimization_strategy "none" \
+  --model_dtype "bfloat16" \
+  --allow_low_precision_full_finetune
+```
+
+Further reading:
+
+- [Micikevicius et al., Mixed Precision Training](https://arxiv.org/abs/1710.03740)
+- [Kalamkar et al., A Study of BFLOAT16 for Deep Learning](https://arxiv.org/abs/1905.12322)
+- [Hugging Face mixed precision training documentation](https://huggingface.co/docs/transformers/mixed_precision_training)
+
 ## Load
 
 Load a pre-trained or fine-tuned Qwen2.5-VL model along with its processor using the load_model function. Specify your model's path and the desired optimization strategy.

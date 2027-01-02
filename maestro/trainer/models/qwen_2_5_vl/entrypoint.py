@@ -45,6 +45,21 @@ def train(
         str,
         typer.Option("--optimization_strategy", help="Optimization strategy: lora, qlora, or none"),
     ] = "lora",
+    precision: Annotated[
+        str,
+        typer.Option("--precision", help="Lightning precision policy: auto, 32-true, or bf16-mixed"),
+    ] = "auto",
+    model_dtype: Annotated[
+        str,
+        typer.Option("--model_dtype", help="Model storage dtype policy: auto, float32, bfloat16, or float16"),
+    ] = "auto",
+    allow_low_precision_full_finetune: Annotated[
+        bool,
+        typer.Option(
+            "--allow_low_precision_full_finetune",
+            help="Explicitly allow legacy fp16/bf16 parameter storage for full fine-tuning",
+        ),
+    ] = False,
     epochs: Annotated[
         int,
         typer.Option("--epochs", help="Number of training epochs"),
@@ -129,6 +144,9 @@ def train(
         revision=revision,
         device=device,
         optimization_strategy=optimization_strategy,  # type: ignore
+        precision=precision,  # type: ignore
+        model_dtype=model_dtype,  # type: ignore
+        allow_low_precision_full_finetune=allow_low_precision_full_finetune,
         epochs=epochs,
         lr=lr,
         batch_size=batch_size,
