@@ -25,6 +25,7 @@ from maestro.trainer.common.training import MaestroTrainer
 from maestro.trainer.common.utils.device import device_is_available, parse_device_spec
 from maestro.trainer.common.utils.path import create_new_run_directory
 from maestro.trainer.common.utils.seed import ensure_reproducibility
+from maestro.trainer.common.weight_motion import WeightMotionMonitor
 from maestro.trainer.logger import get_maestro_logger
 from maestro.trainer.models.qwen_2_5_vl.checkpoints import (
     DEFAULT_QWEN2_5_VL_MODEL_ID,
@@ -66,6 +67,7 @@ class Qwen25VLConfiguration:
         max_pixels (int): Maximum number of pixels for input images.
         max_new_tokens (int): Maximum number of new tokens generated during inference.
         random_seed (Optional[int]): Random seed for ensuring reproducibility. If `None`, no seed is set.
+        weight_motion_interval (int): Actual optimizer steps between weight-motion diagnostic probes. 0 disables.
         peft_advanced_params (Optional[dict]): Custom LoRA configuration . If None, default configuration is applied.
     """
 
@@ -88,6 +90,7 @@ class Qwen25VLConfiguration:
     max_pixels: int = 1280 * 28 * 28
     max_new_tokens: int = 1024
     random_seed: Optional[int] = None
+    weight_motion_interval: int = 0  # optimizer steps between probes; 0 disables
     peft_advanced_params: Optional[dict] = None
 
     def __post_init__(self):
@@ -284,12 +287,15 @@ def train(config: Qwen25VLConfiguration | dict) -> None:
     )
     save_checkpoints_path = os.path.join(config.output_dir, "checkpoints")
     save_checkpoint_callback = SaveCheckpoint(result_path=save_checkpoints_path, save_model_callback=save_model)
+    callbacks = [save_checkpoint_callback]
+    if config.weight_motion_interval > 0:
+        callbacks.append(WeightMotionMonitor(every_n_optimizer_steps=config.weight_motion_interval))
     trainer = lightning.Trainer(
         max_epochs=config.epochs,
         accumulate_grad_batches=config.accumulate_grad_batches,
         check_val_every_n_epoch=1,
         limit_val_batches=1,
         log_every_n_steps=10,
-        callbacks=[save_checkpoint_callback],
+        callbacks=callbacks,
     )
     trainer.fit(pl_module)

@@ -17,6 +17,7 @@ from maestro.trainer.common.training import MaestroTrainer
 from maestro.trainer.common.utils.device import device_is_available, parse_device_spec
 from maestro.trainer.common.utils.path import create_new_run_directory
 from maestro.trainer.common.utils.seed import ensure_reproducibility
+from maestro.trainer.common.weight_motion import WeightMotionMonitor
 from maestro.trainer.logger import get_maestro_logger
 from maestro.trainer.models.paligemma_2.checkpoints import (
     DEFAULT_PALIGEMMA2_MODEL_ID,
@@ -73,6 +74,8 @@ class PaliGemma2Configuration:
             Maximum number of new tokens generated during inference.
         random_seed (Optional[int]):
             Random seed for ensuring reproducibility. If None, no seeding is applied.
+        weight_motion_interval (int):
+            Number of actual optimizer steps between weight-motion diagnostic probes. Set to 0 to disable.
         peft_advanced_params (Optional[dict]):
             Custom LoRA configuration . If None, default configuration is applied.
     """
@@ -94,6 +97,7 @@ class PaliGemma2Configuration:
     metrics: list[BaseMetric] | list[str] = field(default_factory=list)
     max_new_tokens: int = 512
     random_seed: Optional[int] = None
+    weight_motion_interval: int = 0  # optimizer steps between probes; 0 disables
     peft_advanced_params: Optional[dict] = None
 
     def __post_init__(self):
@@ -236,12 +240,15 @@ def train(config: PaliGemma2Configuration | dict) -> None:
     )
     save_checkpoints_path = os.path.join(config.output_dir, "checkpoints")
     save_checkpoint_callback = SaveCheckpoint(result_path=save_checkpoints_path, save_model_callback=save_model)
+    callbacks = [save_checkpoint_callback]
+    if config.weight_motion_interval > 0:
+        callbacks.append(WeightMotionMonitor(every_n_optimizer_steps=config.weight_motion_interval))
     trainer = lightning.Trainer(
         max_epochs=config.epochs,
         accumulate_grad_batches=config.accumulate_grad_batches,
         check_val_every_n_epoch=1,
         limit_val_batches=1,
         log_every_n_steps=10,
-        callbacks=[save_checkpoint_callback],
+        callbacks=callbacks,
     )
     trainer.fit(pl_module)

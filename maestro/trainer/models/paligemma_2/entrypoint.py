@@ -64,6 +64,10 @@ def train(
         Optional[int],
         typer.Option("--random_seed", help="Random seed for ensuring reproducibility. If None, no seed is set"),
     ] = None,
+    weight_motion_interval: Annotated[
+        int,
+        typer.Option("--weight_motion_interval", help="Optimizer steps between weight-motion probes; 0 disables"),
+    ] = 0,
     peft_advanced_params: Annotated[
         Optional[str],
         typer.Option("--peft_advanced_params", help="custom LoRA config. If None, default LoRA config is set"),
@@ -104,6 +108,7 @@ def train(
         metrics=metrics,
         max_new_tokens=max_new_tokens,
         random_seed=random_seed,
+        weight_motion_interval=weight_motion_interval,
         peft_advanced_params=peft_advanced_params_dict,
     )
     typer.echo(typer.style(text="Training configuration", fg=typer.colors.BRIGHT_GREEN, bold=True))
