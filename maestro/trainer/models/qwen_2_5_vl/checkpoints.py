@@ -6,6 +6,7 @@ import torch
 from peft import LoraConfig, get_peft_model
 from transformers import BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration, Qwen2_5_VLProcessor
 
+from maestro.trainer.common.precision import ModelDtypePolicy, resolve_model_dtype
 from maestro.trainer.common.utils.device import parse_device_spec
 from maestro.trainer.logger import get_maestro_logger
 
@@ -39,6 +40,7 @@ def load_model(
     cache_dir: Optional[str] = None,
     min_pixels: int = 256 * 28 * 28,
     max_pixels: int = 1280 * 28 * 28,
+    model_dtype: ModelDtypePolicy = "auto",
 ) -> tuple[Qwen2_5_VLProcessor, Qwen2_5_VLForConditionalGeneration]:
     """
     Loads a Qwen2.5-VL model and its associated processor with optional LoRA or QLoRA.
@@ -52,12 +54,19 @@ def load_model(
         cache_dir (Optional[str]): Directory to cache downloaded model files.
         min_pixels (int): Minimum number of pixels allowed in the resized image.
         max_pixels (int): Maximum number of pixels allowed in the resized image.
+        model_dtype (ModelDtypePolicy): Model storage dtype policy. ``auto`` loads fp32 for full fine-tuning
+            and bf16 for LoRA/QLoRA base models. Fail-fast validation of unsafe low-precision full
+            fine-tuning is enforced by the training entry point; direct callers writing custom training
+            loops are responsible for choosing a numerically safe dtype.
 
     Returns:
         (Qwen2_5_VLProcessor, Qwen2_5_VLForConditionalGeneration):
             A tuple containing the loaded processor and model.
     """
     device = parse_device_spec(device)
+    full_finetuning = optimization_strategy == OptimizationStrategy.NONE
+    model_torch_dtype = resolve_model_dtype(model_dtype, full_finetuning=full_finetuning)
+
     processor = Qwen2_5_VLProcessor.from_pretrained(
         model_id_or_path,
         revision=revision,
@@ -99,7 +108,7 @@ def load_model(
             trust_remote_code=True,
             device_map="auto",
             quantization_config=bnb_config,
-            torch_dtype=torch.bfloat16,
+            torch_dtype=model_torch_dtype,
             cache_dir=cache_dir,
         )
         model = get_peft_model(model, lora_config)
@@ -110,7 +119,7 @@ def load_model(
             revision=revision,
             trust_remote_code=True,
             device_map="auto",
-            torch_dtype=torch.bfloat16,
+            torch_dtype=model_torch_dtype,
             cache_dir=cache_dir,
         )
         model.to(device)

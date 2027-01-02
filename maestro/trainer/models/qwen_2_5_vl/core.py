@@ -21,6 +21,11 @@ from maestro.trainer.common.metrics import (
     parse_metrics,
     save_metric_plots,
 )
+from maestro.trainer.common.precision import (
+    resolve_lightning_precision,
+    validate_precision_configuration,
+    validate_trainable_dtypes,
+)
 from maestro.trainer.common.training import MaestroTrainer
 from maestro.trainer.common.utils.device import device_is_available, parse_device_spec
 from maestro.trainer.common.utils.path import create_new_run_directory
@@ -52,6 +57,11 @@ class Qwen25VLConfiguration:
         revision (str): Model revision to use.
         device (torch.device): Device to run training on.
         optimization_strategy (Literal["lora", "qlora", "none"]): Optimization strategy.
+        precision (Literal["auto", "32-true", "bf16-mixed"]): Lightning precision policy. ``auto`` uses native
+            bf16 mixed precision on supported CUDA hardware and fp32 elsewhere.
+        model_dtype (Literal["auto", "float32", "bfloat16", "float16"]): Model storage dtype policy. ``auto``
+            loads fp32 for full fine-tuning and bf16 for LoRA/QLoRA base models.
+        allow_low_precision_full_finetune (bool): Explicit opt-in for legacy fp16/bf16 full fine-tuning storage.
         epochs (int): Number of training epochs.
         lr (float): Learning rate for training.
         batch_size (int): Training batch size.
@@ -74,6 +84,9 @@ class Qwen25VLConfiguration:
     revision: str = DEFAULT_QWEN2_5_VL_MODEL_REVISION
     device: str | torch.device = "auto"
     optimization_strategy: Literal["lora", "qlora", "none"] = "lora"
+    precision: Literal["auto", "32-true", "bf16-mixed"] = "auto"
+    model_dtype: Literal["auto", "float32", "bfloat16", "float16"] = "auto"
+    allow_low_precision_full_finetune: bool = False
     epochs: int = 10
     lr: float = 2e-4
     batch_size: int = 4
@@ -245,6 +258,16 @@ def train(config: Qwen25VLConfiguration | dict) -> None:
         config = dacite.from_dict(data_class=Qwen25VLConfiguration, data=config)
     assert isinstance(config, Qwen25VLConfiguration)  # ensure mypy understands it's not a dict
 
+    optimization_strategy = OptimizationStrategy(config.optimization_strategy)
+    full_finetuning = optimization_strategy == OptimizationStrategy.NONE
+    validate_precision_configuration(
+        full_finetuning=full_finetuning,
+        model_dtype=config.model_dtype,
+        allow_low_precision_full_finetune=config.allow_low_precision_full_finetune,
+    )
+    training_precision = resolve_lightning_precision(config.precision, device=config.device)
+    logger.info(f"Using Lightning precision '{training_precision}' (requested: '{config.precision}')")
+
     ensure_reproducibility(seed=config.random_seed, avoid_non_deterministic_algorithms=False)
     run_dir = create_new_run_directory(base_output_dir=config.output_dir)
     config = replace(config, output_dir=run_dir)
@@ -253,10 +276,16 @@ def train(config: Qwen25VLConfiguration | dict) -> None:
         model_id_or_path=config.model_id,
         revision=config.revision,
         device=config.device,
-        optimization_strategy=OptimizationStrategy(config.optimization_strategy),
+        optimization_strategy=optimization_strategy,
         peft_advanced_params=config.peft_advanced_params,
         min_pixels=config.min_pixels,
         max_pixels=config.max_pixels,
+        model_dtype=config.model_dtype,
+    )
+    validate_trainable_dtypes(
+        model,
+        full_finetuning=full_finetuning,
+        allow_low_precision_full_finetune=config.allow_low_precision_full_finetune,
     )
     dataset_location = resolve_dataset_path(config.dataset)
     if dataset_location is None:
@@ -286,6 +315,7 @@ def train(config: Qwen25VLConfiguration | dict) -> None:
     save_checkpoint_callback = SaveCheckpoint(result_path=save_checkpoints_path, save_model_callback=save_model)
     trainer = lightning.Trainer(
         max_epochs=config.epochs,
+        precision=training_precision,
         accumulate_grad_batches=config.accumulate_grad_batches,
         check_val_every_n_epoch=1,
         limit_val_batches=1,
